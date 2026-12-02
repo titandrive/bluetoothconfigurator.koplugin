@@ -276,9 +276,54 @@ local function copyBindings(bindings)
         copy[#copy + 1] = {
             keycode = b.keycode,
             actions = copyTable(b.actions),
+            scope = b.scope,
+            device = b.device and copyTable(b.device) or nil,
         }
     end
     return copy
+end
+
+-- ── Which device a button belongs to ─────────────────────────────────
+-- A button set up from a page turner or gamepad works from every page turner or gamepad (scope
+-- "controllers"), so several turners share one set of bindings. A button set up from a device that
+-- presents itself as a full keyboard (a controller in keyboard mode sends letter keys) is tied to that
+-- one device (scope "device"), so the same letter from a real keyboard still types. Bindings made
+-- before devices were recorded (no scope) keep working from any device.
+
+-- Bound buttons reach KOReader as these codes (one per slot) when routed by device.
+local ROUTED_BASE = 10000
+-- android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC
+local KEYBOARD_TYPE_ALPHABETIC = 2
+
+local function isFullKeyboard(info)
+    return info ~= nil and info.keyboard_type == KEYBOARD_TYPE_ALPHABETIC
+end
+
+local function sameDevice(recorded, info)
+    return recorded ~= nil and info ~= nil
+        and recorded.name == info.name
+        and tonumber(recorded.vendor_id) == tonumber(info.vendor_id)
+        and tonumber(recorded.product_id) == tonumber(info.product_id)
+end
+
+--- Record where a newly set-up button came from (see above).
+local function setBindingDevice(binding, info)
+    if info == nil then
+        -- device unknown: keep the old behaviour, any device
+        binding.scope, binding.device = nil, nil
+    elseif isFullKeyboard(info) then
+        binding.scope = "device"
+        binding.device = { name = info.name, vendor_id = info.vendor_id, product_id = info.product_id }
+    else
+        binding.scope, binding.device = "controllers", nil
+    end
+end
+
+--- Does a press of a bound key from this device fire the binding?
+local function bindingMatches(binding, info)
+    if binding.scope == "device" then return sameDevice(binding.device, info) end
+    if binding.scope == "controllers" then return info ~= nil and not isFullKeyboard(info) end
+    return true
 end
 
 local function saveBindingsToFile(context, bindings)
@@ -421,6 +466,36 @@ local function applyBindings(plugin)
     for _, code in ipairs(to_clear) do
         Device.input.event_map[code] = nil
     end
+
+    local input = Device.input.input
+    if type(input) == "table" and input.supports_routing then
+        -- Each bound key is sent as its slot's own code only from a matching device; from any other
+        -- device it stays the ordinary key it is.
+        local by_code = {}
+        for i, binding in ipairs(bindings) do
+            if binding.keycode then
+                Device.input.event_map[ROUTED_BASE + i] = SLOT .. i
+                by_code[binding.keycode] = by_code[binding.keycode] or {}
+                table.insert(by_code[binding.keycode], i)
+            end
+        end
+        input.route_key = function(code, info)
+            local slots = by_code[code]
+            if not slots then return code end
+            -- the most specific binding wins: this device, then controllers, then any device
+            for _, scope in ipairs({ "device", "controllers", false }) do
+                for _, i in ipairs(slots) do
+                    local binding = bindings[i]
+                    if (binding.scope or false) == scope and bindingMatches(binding, info) then
+                        return ROUTED_BASE + i
+                    end
+                end
+            end
+            return code
+        end
+        return
+    end
+
     for i, binding in ipairs(bindings) do
         if binding.keycode then
             Device.input.event_map[binding.keycode] = SLOT .. i
@@ -453,6 +528,18 @@ local function keycodeLabel(code)
     if not code then return "Tap to set..." end
     local name = KEY_NAMES[code]
     return name and (name .. " (" .. code .. ")") or ("Key " .. code)
+end
+
+-- A button tied to one keyboard-mode device also names that device, since the same key from another
+-- device does something else.
+local function bindingLabel(binding)
+    local label = keycodeLabel(binding.keycode)
+    if binding.keycode and binding.scope == "device" and binding.device and binding.device.name then
+        local name = binding.device.name
+        if #name > 16 then name = name:sub(1, 15) .. "…" end
+        label = label .. " · " .. name
+    end
+    return label
 end
 
 function BluetoothTurner:init()
@@ -1206,9 +1293,10 @@ function BluetoothTurner:showSettings()
         }
         UIManager:show(msg)
         if Device.input.input then
-            Device.input.input.capture_callback = function(code)
+            Device.input.input.capture_callback = function(code, device_info)
                 UIManager:close(msg)
                 bindings[row_index].keycode = code
+                setBindingDevice(bindings[row_index], device_info)
                 saveCurrentBindings()
                 applyBindings(self)
                 self:showSettings()
@@ -1228,7 +1316,7 @@ function BluetoothTurner:showSettings()
         local idx = i
         buttons[#buttons + 1] = {
             {
-                text = keycodeLabel(binding.keycode),
+                text = bindingLabel(binding),
                 width = col_key,
                 callback = function()
                     UIManager:close(dialog)

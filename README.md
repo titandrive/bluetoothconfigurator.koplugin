@@ -82,6 +82,15 @@ To back up or move your Bluetooth Configurator setup, copy that file to your bac
 
 When updating from older versions, Bluetooth Configurator automatically migrates any bindings previously stored in KOReader's global `settings.reader.lua` file into `settings/bluetoothconfigurator.lua`. After that migration, the dedicated `bluetoothconfigurator.lua` file is the one to back up.
 
+## Multiple Devices and Keyboards
+
+When you set up a button, Bluetooth Configurator also notes what kind of device you pressed it on:
+
+- **Page turners and gamepads**: a button set up from one works from all of them, so several page turners can share one set of bindings without setting each one up.
+- **Devices that act as a full keyboard** (a real keyboard, or a controller in keyboard mode such as the 8BitDo Micro's K mode): the button only works from that one device. The same key from any other keyboard keeps doing what it normally does, so typing a note on a keyboard is never taken over by a controller binding. Bindings like this show the device's name in the list.
+
+Bindings set up before v2.2.6 still work from any device. To tie one to its device, tap it and press the button again. This applies on Android; elsewhere bindings work from any device as before.
+
 ## Updates
 
 Updates can be checked for and installed from within the plugin. Open a book, then go to **Plugins → Bluetooth Configurator**, tap the ⚙ icon in the top right, and select **Check for Updates**. If an update is available, the plugin shows the release notes before installing. After you choose **Update and restart**, KOReader restarts automatically.

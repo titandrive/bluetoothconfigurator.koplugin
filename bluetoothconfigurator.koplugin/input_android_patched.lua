@@ -22,6 +22,11 @@ local input = {
     -- Used by the plugin's screenshot-friendly controller diagnostics.
     debug_callback = nil,
     supports_input_debug = true,
+    -- Set to function(code, device_info) returning the key code to hand to KOReader. The plugin uses it
+    -- to send a bound button as its binding's own code only when it comes from the right device, so
+    -- the same key from another device (a keyboard's letter, say) stays an ordinary key.
+    route_key = nil,
+    supports_routing = true,
 }
 
 local inputQueue = {}
@@ -166,6 +171,17 @@ local function handleHatAxes(motion_event)
     local src = tonumber(android.lib.AInputEvent_getSource(motion_event)) or 0
     if bit.band(src, 0x01000010) == 0 and bit.band(src, 0x00000401) == 0 then return end
     local timev = genInputTimeval(android.lib.AMotionEvent_getEventTime(motion_event))
+    local device_info
+    local function device()
+        if device_info == nil then
+            device_info = getDeviceInfo(nativeNumber("AInputEvent_getDeviceId", motion_event, -1)) or false
+        end
+        return device_info or nil
+    end
+    local function routed(code)
+        if input.route_key then return input.route_key(code, device()) or code end
+        return code
+    end
     -- Read both AXIS_X/Y (0/1, used by some controllers) and AXIS_HAT_X/Y (15/16, used by others e.g. SN30 Pro)
     local ax0 = tonumber(android.lib.AMotionEvent_getAxisValue(motion_event, 0, 0)) or 0
     local ay0 = tonumber(android.lib.AMotionEvent_getAxisValue(motion_event, 1, 0)) or 0
@@ -179,28 +195,28 @@ local function handleHatAxes(motion_event)
     if math.abs(ny) < 0.5 then ny = 0 elseif ny > 0 then ny = 1 else ny = -1 end
     local changed = false
     if nx ~= hat_x then
-        if hat_x ~= 0 then genEmuEvent(C.EV_KEY, hat_x < 0 and 21 or 22, 0, timev) end
+        if hat_x ~= 0 then genEmuEvent(C.EV_KEY, routed(hat_x < 0 and 21 or 22), 0, timev) end
         if nx ~= 0 then
             local code = nx < 0 and 21 or 22
-            genEmuEvent(C.EV_KEY, code, 1, timev)
+            genEmuEvent(C.EV_KEY, routed(code), 1, timev)
             if input.capture_callback then
                 local cb = input.capture_callback
                 input.capture_callback = nil
-                cb(code)
+                cb(code, device())
             end
         end
         hat_x = nx
         changed = true
     end
     if ny ~= hat_y then
-        if hat_y ~= 0 then genEmuEvent(C.EV_KEY, hat_y < 0 and 19 or 20, 0, timev) end
+        if hat_y ~= 0 then genEmuEvent(C.EV_KEY, routed(hat_y < 0 and 19 or 20), 0, timev) end
         if ny ~= 0 then
             local code = ny < 0 and 19 or 20
-            genEmuEvent(C.EV_KEY, code, 1, timev)
+            genEmuEvent(C.EV_KEY, routed(code), 1, timev)
             if input.capture_callback then
                 local cb = input.capture_callback
                 input.capture_callback = nil
-                cb(code)
+                cb(code, device())
             end
         end
         hat_y = ny
@@ -220,21 +236,21 @@ local function handleHatAxes(motion_event)
     local nl = lv > 0.1
     local nr = rv > 0.1
     if nl ~= trig_l then
-        genEmuEvent(C.EV_KEY, 104, nl and 1 or 0, timev)
+        genEmuEvent(C.EV_KEY, routed(104), nl and 1 or 0, timev)
         if nl and input.capture_callback then
             local cb = input.capture_callback
             input.capture_callback = nil
-            cb(104)
+            cb(104, device())
         end
         trig_l = nl
         changed = true
     end
     if nr ~= trig_r then
-        genEmuEvent(C.EV_KEY, 105, nr and 1 or 0, timev)
+        genEmuEvent(C.EV_KEY, routed(105), nr and 1 or 0, timev)
         if nr and input.capture_callback then
             local cb = input.capture_callback
             input.capture_callback = nil
-            cb(105)
+            cb(105, device())
         end
         trig_r = nr
         changed = true
@@ -385,10 +401,17 @@ local function keyEventHandler(key_event)
         -- They are still marked handled for Android by the caller.
         return 1
     end
+    local device_info
+    local function device()
+        if device_info == nil then
+            device_info = getDeviceInfo(nativeNumber("AInputEvent_getDeviceId", key_event, -1)) or false
+        end
+        return device_info or nil
+    end
     if input.capture_callback and action == C.AKEY_EVENT_ACTION_DOWN then
         local cb = input.capture_callback
         input.capture_callback = nil
-        cb(tonumber(code))
+        cb(tonumber(code), device())
         return 1
     end
     if code == C.AKEYCODE_VOLUME_UP
@@ -407,10 +430,14 @@ local function keyEventHandler(key_event)
     if code == C.AKEYCODE_BACK and android.isBackButtonIgnored() then
         return 1
     end
+    local out = code
+    if input.route_key and (action == C.AKEY_EVENT_ACTION_DOWN or action == C.AKEY_EVENT_ACTION_UP) then
+        out = input.route_key(tonumber(code), device()) or code
+    end
     if action == C.AKEY_EVENT_ACTION_DOWN then
-        genEmuEvent(C.EV_KEY, code, 1, nil, android.lib.AKeyEvent_getEventTime(key_event))
+        genEmuEvent(C.EV_KEY, out, 1, nil, android.lib.AKeyEvent_getEventTime(key_event))
     elseif action == C.AKEY_EVENT_ACTION_UP then
-        genEmuEvent(C.EV_KEY, code, 0, nil, android.lib.AKeyEvent_getEventTime(key_event))
+        genEmuEvent(C.EV_KEY, out, 0, nil, android.lib.AKeyEvent_getEventTime(key_event))
     end
     return 1 -- event consumed
 end
