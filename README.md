@@ -4,7 +4,7 @@
 > [!IMPORTANT]
 > This plugin is **Android only.** Have a Kobo? Try [this](https://github.com/onatbas/bluetooth.koplugin) plugin instead. Kindle? Try [this](https://gist.github.com/liquidguru/1e9c77f9389cdf23f94d2a94b220c90a).
 
-Bluetooth Configurator is a KOReader plugin that lets you easily and intuitively map Bluetooth game controller, page turner, and hardware keyboard buttons to actions within the reader and file manager. Not only is this far easier than the official way of using [keymapping](https://github.com/koreader/koreader/wiki/Android-tips-and-tricks#customize-keys), but it provides more controls than keymapping allows. It supports standard media keys, hardware keyboards, and D-pad/joystick controllers.
+Bluetooth Configurator is a KOReader plugin that lets you easily and intuitively map Bluetooth game controller, page turner, and hardware keyboard buttons to actions within the reader and file manager. Not only is this far easier than the official way of using [keymapping](https://github.com/koreader/koreader/wiki/Android-tips-and-tricks#customize-keys), but it provides more controls than keymapping allows. It supports standard media keys, hardware keyboards, and D-pad/joystick controllers. Several page turners can share one set of bindings, and a controller in keyboard mode never gets in the way of typing on a real keyboard.
 
 <img src="demo.gif" height="400" />
 <img height="400" alt="File manager bindings" src="https://github.com/user-attachments/assets/acf1948d-787d-4c68-bdb3-8037c6e6397e" />
@@ -43,7 +43,7 @@ Bluetooth Configurator keeps separate bindings for the reader and the file manag
 
 - Tap **Add Binding** to create a new binding
 - Tap **"tap to set..."**. The plugin will begin listening for your controller, page turner, or keyboard.
-- Press the desired button you want to pair. The plugin will capture its keycode.
+- Press the desired button you want to pair. The plugin captures the button and notes which kind of device it came from (see [Multiple Devices and Keyboards](#multiple-devices-and-keyboards)).
 - Select the action you want it to trigger
 - Use the 🗑 icon to remove a binding
 
@@ -89,7 +89,11 @@ When you set up a button, Bluetooth Configurator also notes what kind of device 
 - **Page turners and gamepads**: a button set up from one works from all of them, so several page turners can share one set of bindings without setting each one up.
 - **Devices that act as a full keyboard** (a real keyboard, or a controller in keyboard mode such as the 8BitDo Micro's K mode): the button only works from that one device. The same key from any other keyboard keeps doing what it normally does, so typing a note on a keyboard is never taken over by a controller binding. Bindings like this show the device's name in the list.
 
-Bindings set up before v2.2.6 still work from any device. To tie one to its device, tap it and press the button again. This applies on Android; elsewhere bindings work from any device as before.
+### Upgrading from v2.2.5 or earlier
+
+Bindings set up before v2.2.6 don't record a device, so they keep working from any device, exactly as before. Nothing changes until you set a button up again.
+
+If a controller in keyboard mode is stopping some letters from being typed on a real keyboard, set up each of that controller's buttons again: tap the button in the binding list and press it on the controller. The controller's name then appears next to the button, and the keyboard types those letters normally.
 
 ## Updates
 
@@ -141,7 +145,7 @@ Although this plugin should work with any Android based E-Reader and bluetooth c
 - Samsung S26 Ultra
 
 ### Controllers / Page Turners / Keyboards
-- 8BitDo Micro
+- 8BitDo Micro (gamepad and keyboard modes)
 - 8BitDo FC30
 - 8BitDo SN30 Pro
 - [Amazon Smart Selfie Ring](https://a.co/d/0aWYZfTW)
