@@ -44,23 +44,48 @@ Bluetooth Configurator keeps separate bindings for the reader and the file manag
 - Tap **Add Binding** to create a new binding
 - Tap **"tap to set..."**. The plugin will begin listening for your controller, page turner, or keyboard.
 - Press the desired button you want to pair. The plugin captures the button and notes which kind of device it came from (see [Multiple Devices and Keyboards](#multiple-devices-and-keyboards)).
-- Select the action you want it to trigger
+- Select **Single Click**, **Long Press**, or **Double Click**, then choose the action to trigger. Repeat for any other gestures you want to use.
 - Use the 🗑 icon to remove a binding
 
 Bindings are saved automatically and persist across sessions. The same physical button can be bound to different actions in the reader and file manager.
+
+## Button gestures
+
+Each button has one row. Tap its action summary to edit the three gestures independently. The summary shows the single-click action and a count of additional gestures, such as **Next Page +2**. If single click is empty, the first configured gesture is shown instead. Tap the button name to record a different button. The trash icon removes all three gestures for the row.
+
+For example, assign **Next Page** to Single Click, **Next Chapter** to Long Press, and **Toggle Bookmark** to Double Click.
+
+| Configured gestures | When a single click fires |
+| --- | --- |
+| Single Click only | Immediately on press, with the original repeat behavior |
+| Single Click and Long Press | Immediately on release for a short press |
+| Single Click and Double Click, with or without Long Press | After the double-click interval expires following release |
+
+A long press fires once when the hold threshold is reached. A double click fires on the second release if the second press started within the interval. Neither gesture also fires a single click. If you click once and then hold the second press through the long-press threshold, the first click and the long press both fire. Different buttons and devices have independent timers.
+
+Leave Single Click empty to use just the other gestures. Clearing Double Click restores the timing for that button immediately. Long Press requires the device to report a held button. Some remotes send a brief press and release even when held.
+
+Open **Gesture Timing** to adjust the global thresholds for both Reader and File Manager.
+
+| Setting | Default | Range | Step |
+| --- | --- | --- | --- |
+| Long Press Duration | 500 ms | 200–1500 ms | 50 ms |
+| Double Click Interval | 300 ms | 100–600 ms | 25 ms |
+
+**Reset to Defaults** restores both thresholds and keeps your bindings. Existing bindings continue to work as single clicks.
 
 ## Supported Actions
 
 Bluetooth Configurator uses KOReader's built-in dispatcher action list, so any action available elsewhere in KOReader (or added by another plugin, e.g. a registered Profile) is available here too, automatically, without needing a plugin update.
 
-The action picker (tap an existing binding's action to open it) is organized as:
+The action picker (tap a gesture to open it) is organized as:
 
-- **Clear Selected Action(s)** — empties the binding without closing the picker
+- **Clear Selected Action(s)** — clears the selected gesture without closing the picker
 - **Nothing** — explicitly binds no action
 - **Common Actions** — a curated shortlist of the actions people bind most often for the current context
 - **General / Device / Screen and lights / File browser / Reader** — KOReader's own dispatcher categories, covering everything else
 
-Tapping an action **replaces** whatever was previously bound to that key. Long-pressing an action **toggles** it in the current set: unselected actions are added, and selected actions are removed. A checkmark shows which action (and which category it's in) is currently bound.
+Tapping an action **replaces** whatever was previously bound to that gesture. Long-pressing an action **toggles** it in the current set: unselected actions are added, and selected actions are removed. A checkmark shows which action (and which category it's in) is currently bound.
 
 Tap the search icon to filter actions live as you type. Selecting an action from the results works the same as selecting it from a category, and tapping outside the search dialog closes it.
 

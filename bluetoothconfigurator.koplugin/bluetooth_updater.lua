@@ -52,7 +52,7 @@ local function find_plugin_dir(lfs, path, expected_version, depth)
     local meta = load_meta_from(path .. "/_meta.lua")
     if meta and tostring(meta.version) == tostring(expected_version) then
         local required_files = {
-            "_meta.lua", "main.lua", "bluetooth_updater.lua", "input_android_patched.lua",
+            "_meta.lua", "main.lua", "bluetooth_updater.lua", "input_android_patched.lua", "gesture_detector.lua",
         }
         local complete = true
         for _, name in ipairs(required_files) do

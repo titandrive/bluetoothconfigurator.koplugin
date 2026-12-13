@@ -261,7 +261,17 @@ local function actionLabel(binding, common_actions)
 end
 
 local SLOT = "BTurner_"
+local Detector
 local bt_settings
+local timing_options = {
+    { key = "long_press_ms", label = "Long Press Duration", default = 500, min = 200, max = 1500, step = 50 },
+    { key = "double_click_ms", label = "Double Click Interval", default = 300, min = 100, max = 600, step = 25 },
+}
+local gestures = {
+    { field = "actions", label = "Single Click" },
+    { field = "long_press_actions", label = "Long Press" },
+    { field = "double_click_actions", label = "Double Click" },
+}
 
 local function getSettings()
     if not bt_settings then
@@ -270,12 +280,23 @@ local function getSettings()
     return bt_settings
 end
 
+local function getTiming()
+    local timing = {}
+    for _, opt in ipairs(timing_options) do
+        local value = tonumber(getSettings():readSetting(opt.key))
+        timing[opt.key] = value and value >= opt.min and value <= opt.max and value or opt.default
+    end
+    return timing
+end
+
 local function copyBindings(bindings)
     local copy = {}
     for _, b in ipairs(bindings or {}) do
         copy[#copy + 1] = {
             keycode = b.keycode,
             actions = copyTable(b.actions),
+            long_press_actions = b.long_press_actions and copyTable(b.long_press_actions),
+            double_click_actions = b.double_click_actions and copyTable(b.double_click_actions),
             scope = b.scope,
             device = b.device and copyTable(b.device) or nil,
         }
@@ -448,8 +469,17 @@ local function ensureFileManagerSendEventHook(plugin)
     end
 end
 
+-- Only one Android input backend is active across Reader and File Manager.
+local active_detector
+local generation = 0
+local function cancelGestures()
+    generation = generation + 1
+    if active_detector then active_detector:reset() end
+end
+
 local function applyBindings(plugin)
     if not isPluginContextActive(plugin) then return end
+    cancelGestures()
 
     local bindings = plugin._bindings_by_context[plugin._active_context] or {}
     ensureKeyEvents(plugin)
@@ -471,15 +501,26 @@ local function applyBindings(plugin)
     if type(input) == "table" and input.supports_routing then
         -- Each bound key is sent as its slot's own code only from a matching device; from any other
         -- device it stays the ordinary key it is.
-        local by_code = {}
+        local by_code, timed = {}, {}
         for i, binding in ipairs(bindings) do
             if binding.keycode then
                 Device.input.event_map[ROUTED_BASE + i] = SLOT .. i
                 by_code[binding.keycode] = by_code[binding.keycode] or {}
                 table.insert(by_code[binding.keycode], i)
+                timed[i] = Detector.hasActions(binding.long_press_actions)
+                    or Detector.hasActions(binding.double_click_actions)
             end
         end
-        input.route_key = function(code, info)
+        local detector = Detector.new(getTiming(), UIManager, input.nowMs, function(actions)
+            -- Never run Dispatcher inside Android's native event drain.
+            local token = generation
+            UIManager:scheduleIn(0, function()
+                if token == generation then executeBinding({ actions = actions }) end
+            end)
+        end)
+        active_detector = detector
+        input.cancel_gestures = cancelGestures
+        input.route_key = function(code, info, id, down, time, repeat_count)
             local slots = by_code[code]
             if not slots then return code end
             -- the most specific binding wins: this device, then controllers, then any device
@@ -487,6 +528,12 @@ local function applyBindings(plugin)
                 for _, i in ipairs(slots) do
                     local binding = bindings[i]
                     if (binding.scope or false) == scope and bindingMatches(binding, info) then
+                        if timed[i] then
+                            if not down or repeat_count == 0 then
+                                detector:event(id, binding, down, time)
+                            end
+                            return false
+                        end
                         return ROUTED_BASE + i
                     end
                 end
@@ -543,6 +590,7 @@ local function bindingLabel(binding)
 end
 
 function BluetoothTurner:init()
+    Detector = Detector or dofile(self.path .. "/gesture_detector.lua")
     pcall(function()
         if Device:isAndroid() then
             local patched = dofile(self.path .. "/input_android_patched.lua")
@@ -585,6 +633,10 @@ end
 function BluetoothTurner:onCloseDocument()
     setActiveContext(self, "filemanager")
     applyBindings(self)
+end
+
+function BluetoothTurner:onSuspend()
+    cancelGestures()
 end
 
 function BluetoothTurner:onResume()
@@ -724,6 +776,7 @@ function BluetoothTurner:showInputDiagnostics()
     end
 
     local action_names = { [0] = "DOWN", [1] = "UP", [2] = "MOVE", [3] = "CANCEL" }
+    cancelGestures()
     input.debug_callback = function(event)
         if event.device_info then
             devices[event.device_info.id or event.device_id or -1] = event.device_info
@@ -936,7 +989,23 @@ function BluetoothTurner:checkForUpdates()
     bluetooth_updater().check()
 end
 
-function BluetoothTurner:showSettings()
+local function bindingSummary(binding, common)
+    local label, count = nil, 0
+    for _, gesture in ipairs(gestures) do
+        local actions = binding[gesture.field]
+        if Detector.hasActions(actions) then
+            count = count + 1
+            if not label then
+                label = actionLabel({ actions = actions }, common)
+                if gesture.field ~= "actions" then label = gesture.label .. ": " .. label end
+            end
+        end
+    end
+    if count > 1 then return label .. " +" .. (count - 1) end
+    return label or "Nothing"
+end
+
+function BluetoothTurner:showSettings(page)
     local TitleBar = require("ui/widget/titlebar")
     local ButtonTable = require("ui/widget/buttontable")
     local CenterContainer = require("ui/widget/container/centercontainer")
@@ -973,9 +1042,9 @@ function BluetoothTurner:showSettings()
 
     local dialog
 
-    local function refresh()
+    local function refresh(next_page)
         UIManager:close(dialog)
-        self:showSettings()
+        self:showSettings(next_page)
     end
 
     local function saveCurrentBindings()
@@ -983,14 +1052,12 @@ function BluetoothTurner:showSettings()
         saveBindings(edit_context, bindings)
     end
 
-    local function showActionPicker(row_index)
+    local function showActionPicker(row_index, gesture)
         local dispatcher = getDispatcher()
         dispatcher:init()
         local picker_state = { updated = false }
         local binding = bindings[row_index]
-        binding.actions = binding.actions or legacyActionToDispatcher(binding.action)
-        binding.action = nil
-        local picker_binding = { actions = copyTable(binding.actions) }
+        local picker_binding = { actions = copyTable(binding[gesture.field]) }
         local actions_before_select = nil
 
         local item_table = {}
@@ -1052,7 +1119,7 @@ function BluetoothTurner:showSettings()
                             picker_binding.actions[k] = v
                         end
                     end
-                    binding.actions = copyTable(picker_binding.actions)
+                    binding[gesture.field] = copyTable(picker_binding.actions)
                     saveCurrentBindings()
                     applyBindings(self)
                     actions_before_select = nil
@@ -1145,7 +1212,7 @@ function BluetoothTurner:showSettings()
         end
 
         picker = Menu:new{
-            title = "Select Action",
+            title = gesture.label .. " · Select Action",
             item_table = item_table,
             width = screen_w,
             height = screen_h,
@@ -1219,7 +1286,7 @@ function BluetoothTurner:showSettings()
                 else
                     item.callback(self_menu)
                 end
-                binding.actions = copyTable(picker_binding.actions)
+                binding[gesture.field] = copyTable(picker_binding.actions)
                 saveCurrentBindings()
                 applyBindings(self)
                 actions_before_select = nil
@@ -1268,12 +1335,12 @@ function BluetoothTurner:showSettings()
         picker.onClose = function(self_menu)
             UIManager:close(picker)
             if picker_state.updated then
-                binding.actions = copyTable(picker_binding.actions)
+                binding[gesture.field] = copyTable(picker_binding.actions)
                 saveCurrentBindings()
                 applyBindings(self)
             end
             UIManager:scheduleIn(0, function()
-                self:showSettings()
+                self:showSettings(row_index)
             end)
             return true
         end
@@ -1281,6 +1348,7 @@ function BluetoothTurner:showSettings()
     end
 
     local function startCapture(row_index)
+        cancelGestures()
         local msg
         msg = InfoMessage:new{
             text = "Press a button on your Bluetooth device...",
@@ -1299,73 +1367,129 @@ function BluetoothTurner:showSettings()
                 setBindingDevice(bindings[row_index], device_info)
                 saveCurrentBindings()
                 applyBindings(self)
-                self:showSettings()
+                self:showSettings(row_index)
             end
         end
     end
 
     local buttons = {}
-    buttons[#buttons + 1] = {
-        {
-            text = context_cfg.label .. " Bindings",
-            callback = function() end,
-        },
-    }
-
-    for i, binding in ipairs(bindings) do
-        local idx = i
+    local title = "Bluetooth Configurator"
+    local back = {{ text = "Back", callback = function() refresh() end }}
+    if page == "timing" then
+        title = "Gesture Timing"
+        local timing = getTiming()
+        for _, opt in ipairs(timing_options) do
+            buttons[#buttons + 1] = {{
+                text = opt.label .. " · " .. timing[opt.key] .. " ms",
+                callback = function()
+                    local SpinWidget = require("ui/widget/spinwidget")
+                    UIManager:show(SpinWidget:new{
+                        title_text = opt.label .. " (ms)",
+                        value = timing[opt.key],
+                        value_min = opt.min, value_max = opt.max, value_step = opt.step,
+                        default_value = opt.default,
+                        callback = function(spin)
+                            getSettings():saveSetting(opt.key, spin.value)
+                            getSettings():flush()
+                            refresh("timing")
+                        end,
+                    })
+                end,
+            }}
+        end
+        buttons[#buttons + 1] = {{
+            text = "Reset to Defaults",
+            callback = function()
+                for _, opt in ipairs(timing_options) do
+                    getSettings():saveSetting(opt.key, opt.default)
+                end
+                getSettings():flush()
+                refresh("timing")
+            end,
+        }}
+        buttons[#buttons + 1] = back
+    elseif bindings[page] then
+        local binding = bindings[page]
+        title = bindingLabel(binding)
+        for _, gesture in ipairs(gestures) do
+            local actions = binding[gesture.field]
+            local function select()
+                UIManager:close(dialog)
+                showActionPicker(page, gesture)
+            end
+            buttons[#buttons + 1] = {
+                { text = gesture.label, callback = select },
+                { text = Detector.hasActions(actions) and actionLabel({ actions = actions }, common_actions)
+                    or "Nothing", callback = select },
+            }
+        end
+        buttons[#buttons + 1] = back
+    else
         buttons[#buttons + 1] = {
             {
-                text = bindingLabel(binding),
-                width = col_key,
-                callback = function()
-                    UIManager:close(dialog)
-                    startCapture(idx)
-                end,
+                text = context_cfg.label .. " Bindings",
+                callback = function() end,
             },
+        }
+
+        for i, binding in ipairs(bindings) do
+            local idx = i
+            buttons[#buttons + 1] = {
+                {
+                    text = bindingLabel(binding),
+                    width = col_key,
+                    callback = function()
+                        UIManager:close(dialog)
+                        startCapture(idx)
+                    end,
+                },
+                {
+                    text = bindingSummary(binding, common_actions),
+                    width = col_act,
+                    callback = function()
+                        refresh(idx)
+                    end,
+                },
+                {
+                    text = "\xEF\x87\xB8",
+                    width = col_del,
+                    callback = function()
+                        table.remove(bindings, idx)
+                        saveCurrentBindings()
+                        applyBindings(self)
+                        refresh()
+                    end,
+                },
+            }
+        end
+
+        buttons[#buttons + 1] = {{
+            text = "Gesture Timing",
+            callback = function() refresh("timing") end,
+        }}
+        buttons[#buttons + 1] = {
             {
-                text = actionLabel(binding, common_actions),
-                width = col_act,
+                text = "+ Add Binding",
                 callback = function()
-                    UIManager:close(dialog)
-                    showActionPicker(idx)
-                end,
-            },
-            {
-                text = "\xEF\x87\xB8",
-                width = col_del,
-                callback = function()
-                    table.remove(bindings, idx)
+                    bindings[#bindings + 1] = { keycode = nil, actions = {} }
                     saveCurrentBindings()
-                    applyBindings(self)
                     refresh()
                 end,
             },
+            {
+                text = "Close",
+                callback = function() UIManager:close(dialog) end,
+            },
         }
     end
-
-    buttons[#buttons + 1] = {
-        {
-            text = "+ Add Binding",
-            callback = function()
-                bindings[#bindings + 1] = { keycode = nil, actions = {} }
-                saveCurrentBindings()
-                refresh()
-            end,
-        },
-        {
-            text = "Close",
-            callback = function() UIManager:close(dialog) end,
-        },
-    }
 
     local title_bar = TitleBar:new{
         width = sw - 2 * Size.padding.button,
         align = "center",
         with_bottom_line = true,
-        title = "Bluetooth Configurator",
-        right_icon = "appbar.settings",
-        right_icon_tap_callback = function()
+        title = title,
+        right_icon = not page and "appbar.settings" or nil,
+        right_icon_tap_callback = not page and function()
             UIManager:close(dialog)
             self:showInfoPanel()
         end,
