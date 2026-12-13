@@ -71,6 +71,8 @@ pcall(ffi.cdef, [[ int AInputEvent_getSource(const void* event); ]])
 pcall(ffi.cdef, [[ int AInputEvent_getDeviceId(const void* event); ]])
 pcall(ffi.cdef, [[ int AKeyEvent_getScanCode(const void* key_event); ]])
 pcall(ffi.cdef, [[ int AKeyEvent_getRepeatCount(const void* key_event); ]])
+pcall(ffi.cdef, [[ int AKeyEvent_getFlags(const void* key_event); ]])
+local AKEY_EVENT_FLAG_CANCELED = 0x20
 
 local function nativeNumber(function_name, event, fallback)
     local ok, value = pcall(function()
@@ -172,7 +174,7 @@ function input.nowMs()
     return milliseconds(genInputTimeval())
 end
 
-local function emitButton(code, down, device_id, timev, repeat_count)
+local function emitButton(code, down, device_id, timev, repeat_count, canceled)
     local id = device_id .. ":" .. code
     if captured[id] and (not down or repeat_count > 0) then
         if not down then captured[id] = nil end
@@ -185,10 +187,12 @@ local function emitButton(code, down, device_id, timev, repeat_count)
         local cb = input.capture_callback
         input.capture_callback = nil
         cb(code, getDeviceInfo(device_id))
+        -- Return to UIManager to paint the newly opened gesture picker.
+        genEmuEvent(C.EV_SYN, C.SYN_REPORT, 0, timev)
         return
     end
     if input.route_key then
-        local out = input.route_key(code, getDeviceInfo(device_id), id, down, milliseconds(timev), repeat_count)
+        local out = input.route_key(code, getDeviceInfo(device_id), id, down, milliseconds(timev), repeat_count, canceled)
         if out == false then
             -- Wake the UI loop so it recomputes its timeout for gesture timers.
             genEmuEvent(C.EV_SYN, C.SYN_REPORT, 0, timev)
@@ -199,7 +203,7 @@ local function emitButton(code, down, device_id, timev, repeat_count)
     genEmuEvent(C.EV_KEY, code, down and 1 or 0, timev)
 end
 
-local function handleHatAxes(motion_event)
+local function handleHatAxes(motion_event, canceled)
     -- Only process gamepad/joystick-source events
     -- AINPUT_SOURCE_JOYSTICK = 0x01000010, AINPUT_SOURCE_GAMEPAD = 0x00000401
     local src = tonumber(android.lib.AInputEvent_getSource(motion_event)) or 0
@@ -209,7 +213,7 @@ local function handleHatAxes(motion_event)
     local state = axes[device_id] or { x = 0, y = 0, left = false, right = false }
     axes[device_id] = state
     local function button(code, down)
-        emitButton(code, down, device_id, timev, 0)
+        emitButton(code, down, device_id, timev, 0, canceled)
     end
     -- Read both AXIS_X/Y (0/1, used by some controllers) and AXIS_HAT_X/Y (15/16, used by others e.g. SN30 Pro)
     local ax0 = tonumber(android.lib.AMotionEvent_getAxisValue(motion_event, 0, 0)) or 0
@@ -220,6 +224,7 @@ local function handleHatAxes(motion_event)
     local raw_y = math.abs(ay16) > math.abs(ay0) and ay16 or ay0
     local nx = raw_x
     local ny = raw_y
+    if canceled then nx, ny = 0, 0 end
     if math.abs(nx) < 0.5 then nx = 0 elseif nx > 0 then nx = 1 else nx = -1 end
     if math.abs(ny) < 0.5 then ny = 0 elseif ny > 0 then ny = 1 else ny = -1 end
     local changed = nx ~= state.x or ny ~= state.y
@@ -244,8 +249,8 @@ local function handleHatAxes(motion_event)
         tonumber(android.lib.AMotionEvent_getAxisValue(motion_event, 14, 0)) or 0,
         tonumber(android.lib.AMotionEvent_getAxisValue(motion_event, 18, 0)) or 0,
         tonumber(android.lib.AMotionEvent_getAxisValue(motion_event, 22, 0)) or 0)
-    local nl = lv > 0.1
-    local nr = rv > 0.1
+    local nl = not canceled and lv > 0.1
+    local nr = not canceled and rv > 0.1
     if nl ~= state.left then
         button(104, nl)
         state.left = nl
@@ -325,13 +330,13 @@ local function motionEventHandler(motion_event)
     -- Controller motion is recorded above and kept out of KOReader's normal
     -- UI. Touchscreen motion still has to reach the diagnostic controls.
     if input.debug_callback and source ~= 0x00001002 then return end
-    pcall(handleHatAxes, motion_event)
+    local action = android.lib.AMotionEvent_getAction(motion_event)
+    local flags = bit.band(action, C.AMOTION_EVENT_ACTION_MASK)
+    pcall(handleHatAxes, motion_event, flags == C.AMOTION_EVENT_ACTION_CANCEL)
     if android.isTouchscreenIgnored() then
         return
     end
 
-    local action = android.lib.AMotionEvent_getAction(motion_event)
-    local flags = bit.band(action, C.AMOTION_EVENT_ACTION_MASK)
     if flags == C.AMOTION_EVENT_ACTION_DOWN then
         -- Happens on the *first* contact of a gesture (data is always at index 0),
         local slot = android.lib.AMotionEvent_getPointerId(motion_event, 0)
@@ -403,9 +408,11 @@ local function keyEventHandler(key_event)
         return 1
     end
     local function emit(down)
+        local canceled = not down and bit.band(nativeNumber("AKeyEvent_getFlags", key_event, 0),
+            AKEY_EVENT_FLAG_CANCELED) ~= 0
         emitButton(tonumber(code), down, nativeNumber("AInputEvent_getDeviceId", key_event, -1),
             genInputTimeval(android.lib.AKeyEvent_getEventTime(key_event)),
-            nativeNumber("AKeyEvent_getRepeatCount", key_event, 0))
+            nativeNumber("AKeyEvent_getRepeatCount", key_event, 0), canceled)
     end
     if input.capture_callback and action == C.AKEY_EVENT_ACTION_DOWN then
         emit(true)

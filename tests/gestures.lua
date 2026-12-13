@@ -23,7 +23,9 @@ local function advance(t)
     now = t
 end
 local function clock() return now end
-local function emit(actions) log[#log + 1] = actions.name end
+local function emit(actions)
+    log[#log + 1] = actions.name or assert(next(actions), "unexpected empty dispatch")
+end
 local function check(expected)
     local actual = table.concat(log, ",")
     assert(actual == expected, "expected [" .. expected .. "], got [" .. actual .. "]")
@@ -80,6 +82,23 @@ check("")
 detector:event("a", binding, true, 5500)
 detector:event("a", binding, false, 6000)
 check("long")
+-- A second press exactly at expiry is a new click, even if timers haven't run.
+detector:event("a", binding, true, 5500)
+detector:event("a", binding, false, 5550)
+detector:event("a", binding, true, 5850)
+detector:event("a", binding, false, 5900)
+advance(6200)
+check("single,single")
+-- Canceling a press must not turn it into a click or a late hold.
+detector:event("a", binding, true, 5500)
+detector:event("a", binding, false, 6100, true)
+check("")
+detector:event("a", binding, true, 5900)
+detector:event("a", binding, false, 5950)
+detector:event("a", binding, true, 6000)
+detector:event("a", binding, false, 6100, true)
+check("single")
+assert(not next(tasks))
 binding.double_click_actions = {settings={}}
 event(6300,true)
 event(6799,false)
@@ -117,6 +136,11 @@ local shown, buttons
 function scheduler:show(obj) shown=obj end
 function scheduler:close() end
 scheduler._window_stack = {}
+local activity = 0
+scheduler.event_hook = {execute=function(_, event)
+    assert(event == "InputEvent")
+    activity = activity + 1
+end}
 package.loaded["ui/uimanager"] = scheduler
 package.loaded.device = device
 package.loaded.datastorage = {getSettingsDir=function() return "." end}
@@ -156,12 +180,33 @@ picker:onMenuSelect(picker.item_table[3].sub_item_table[3])
 advance(now)
 assert(row.double_click_actions.next_chapter and row.actions.page_jmp==1)
 assert(input.route_key(96,{keyboard_type=2},"2:96",true,now,0)==96)
+route(true)
+route(false)
+route(true)
+route(false)
+check("") -- Dispatcher runs on the next UI tick.
+advance(now)
+check("next_chapter")
+assert(activity == 1)
+route(true)
+route(false)
+route(true)
+route(false)
+input.cancel_gestures()
+advance(now)
+check("")
 assert(route(true)==false and route(true,1)==false and route(false)==false)
 plugin:onSuspend()
 advance(7500)
 check("")
 buttons[3][1].callback()
 picker=shown
+local bookmark = picker.item_table[3].sub_item_table[5]
+picker:onMenuHold(bookmark)
+assert(row.double_click_actions.next_chapter and row.double_click_actions.toggle_bookmark)
+picker:onMenuHold(bookmark)
+assert(row.double_click_actions.next_chapter and not row.double_click_actions.toggle_bookmark)
+assert(row.actions.page_jmp == 1)
 picker:onMenuSelect(picker.item_table[1])
 picker:onClose()
 advance(now)
@@ -169,20 +214,69 @@ assert(route(true)==10001 and route(false)==10001 and not next(tasks))
 buttons[4][1].callback()
 buttons[#buttons-1][1].callback()
 buttons[1][1].callback()
-shown.value=700
+assert(shown.value_step == 50 and shown.value_hold_step == 200)
+shown.value=711
 shown.callback(shown)
 assert(settings.long_press_ms==700)
+buttons[2][1].callback()
+assert(shown.value_step == 25 and shown.value_hold_step == 100)
+shown.value=425
+shown.callback(shown)
+assert(settings.double_click_ms==425)
 row.long_press_actions={name="long"}
 plugin:showSettings()
+device.input._key_ev_handler = function() end
+route(true)
+route(false)
+device.input._key_ev_handler = nil
+advance(now)
+check("")
+assert(activity == 1)
+route(true)
+input.route_key(96, {}, "1:96", false, now, 0, true)
+advance(now)
+check("")
 route(true)
 advance(8100)
 check("")
 advance(8200)
 check("long")
 route(false)
+buttons[#buttons-1][1].callback()
+buttons[3][1].callback()
+assert(settings.double_click_ms==300 and settings.long_press_ms==500)
+assert(row.actions.page_jmp==1 and row.long_press_actions.name=="long")
+route(true)
+route(false)
+advance(now)
+check("page_jmp")
 route(true)
 plugin:onCloseDocument()
 advance(9000)
 check("")
 assert(route(true)==96)
+
+-- Capture the same key for one keyboard in File Manager. Other keyboards
+-- still type normally, and the Reader binding survives a context change.
+plugin.ui.document = nil
+plugin:showSettings()
+buttons[#buttons][1].callback()
+buttons[2][1].callback()
+local keyboard = {keyboard_type=2, name="Remote", vendor_id=1, product_id=2}
+input.capture_callback(96, keyboard)
+buttons[2][1].callback()
+picker = shown
+picker:onMenuSelect(picker.item_table[3].sub_item_table[4])
+advance(now)
+assert(settings.bindings_filemanager[1].long_press_actions.history)
+assert(input.route_key(96, {keyboard_type=2, name="Other"}, "2:96", true, now, 0) == 96)
+assert(input.route_key(96, keyboard, "3:96", true, now, 0) == false)
+advance(now + 500)
+check("history")
+input.route_key(96, keyboard, "3:96", false, now, 0)
+plugin.ui.document = true
+plugin:showSettings()
+assert(buttons[2][2].text == "Next Page +1")
+assert(input.route_key(96, keyboard, "3:96", true, now, 0) == 96)
+assert(not next(tasks))
 print("Routing, settings and picker passed")

@@ -43,14 +43,15 @@ function Detector:emit(actions)
 end
 
 -- Only called for bindings with at least one timed gesture.
-function Detector:event(id, binding, down, time)
+function Detector:event(id, binding, down, time, canceled)
     local state = self.states[id]
     if down then
         if state and state.down then return end
         local second = false
         if state then
             self:cancelTimer(state)
-            second = time <= state.deadline
+            -- At the deadline the single click is due, even in a batched poll.
+            second = time < state.deadline
             if not second then self:emit(binding.actions) end
         end
         state = { down = time, second = second }
@@ -70,6 +71,11 @@ function Detector:event(id, binding, down, time)
     self:cancelTimer(state)
     self.states[id] = nil
     if state.held then return end
+    if canceled then
+        -- Only the first click of a canceled pair was completed.
+        if state.second then self:emit(binding.actions) end
+        return
+    end
     -- A whole down/up pair can arrive in one poll before timers get to run.
     if state.hold and time - state.down >= self.timing.long_press_ms then
         state.hold()

@@ -61,7 +61,7 @@ For example, assign **Next Page** to Single Click, **Next Chapter** to Long Pres
 | Single Click and Long Press | Immediately on release for a short press |
 | Single Click and Double Click, with or without Long Press | After the double-click interval expires following release |
 
-A long press fires once when the hold threshold is reached. A double click fires on the second release if the second press started within the interval. Neither gesture also fires a single click. If you click once and then hold the second press through the long-press threshold, the first click and the long press both fire. Different buttons and devices have independent timers.
+A long press fires once when the hold threshold is reached. A double click fires on the second release if the second press started before the interval expired. Neither gesture also fires a single click. If you click once and then hold the second press through the long-press threshold, the first click and the long press both fire. Different buttons and devices have independent timers.
 
 Leave Single Click empty to use just the other gestures. Clearing Double Click restores the timing for that button immediately. Long Press requires the device to report a held button. Some remotes send a brief press and release even when held.
 
@@ -72,7 +72,7 @@ Open **Gesture Timing** to adjust the global thresholds for both Reader and File
 | Long Press Duration | 500 ms | 200–1500 ms | 50 ms |
 | Double Click Interval | 300 ms | 100–600 ms | 25 ms |
 
-**Reset to Defaults** restores both thresholds and keeps your bindings. Existing bindings continue to work as single clicks.
+Values entered manually round to the nearest step. **Reset to Defaults** restores both thresholds and keeps your bindings. Existing bindings continue to work as single clicks.
 
 ## Supported Actions
 
@@ -178,6 +178,17 @@ Although this plugin should work with any Android based E-Reader and bluetooth c
 
 ## Testers Needed
 As this plugin is in beta, testers are needed and appreciated! If you run into any controllers, hardware keyboards, actions that don't work, or other problems, don't hesitate to create an issue. I am a big proponent of accessibility and want this plugin to work perfectly for everyone. Page turners have been a life saver for me.
+
+## Running the tests
+
+Run both suites from the repository root with LuaJIT. They use a simulated clock, KOReader widgets, and Android input events.
+
+```sh
+luajit tests/gestures.lua
+luajit tests/android_input.lua
+```
+
+For an Android smoke test, assign all three gestures to one button. Check that a short click, a hold, and a double click each trigger only the expected action. Clear Double Click and verify that a short click fires on release. Clear Long Press too and verify that the button fires on press again.
 
 ## License
 

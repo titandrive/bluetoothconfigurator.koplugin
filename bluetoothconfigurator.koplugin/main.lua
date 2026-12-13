@@ -280,11 +280,16 @@ local function getSettings()
     return bt_settings
 end
 
+local function timingValue(opt, value)
+    value = tonumber(value)
+    if not (value and value >= opt.min and value <= opt.max) then return opt.default end
+    return opt.min + math.floor((value - opt.min) / opt.step + 0.5) * opt.step
+end
+
 local function getTiming()
     local timing = {}
     for _, opt in ipairs(timing_options) do
-        local value = tonumber(getSettings():readSetting(opt.key))
-        timing[opt.key] = value and value >= opt.min and value <= opt.max and value or opt.default
+        timing[opt.key] = timingValue(opt, getSettings():readSetting(opt.key))
     end
     return timing
 end
@@ -515,12 +520,16 @@ local function applyBindings(plugin)
             -- Never run Dispatcher inside Android's native event drain.
             local token = generation
             UIManager:scheduleIn(0, function()
-                if token == generation then executeBinding({ actions = actions }) end
+                if token ~= generation or Device.input._key_ev_handler then return end
+                -- Consumed buttons only send SYN_REPORT, so KOReader doesn't
+                -- otherwise count them as activity for idle timers.
+                if UIManager.event_hook then UIManager.event_hook:execute("InputEvent") end
+                executeBinding({ actions = actions })
             end)
         end)
         active_detector = detector
         input.cancel_gestures = cancelGestures
-        input.route_key = function(code, info, id, down, time, repeat_count)
+        input.route_key = function(code, info, id, down, time, repeat_count, canceled)
             local slots = by_code[code]
             if not slots then return code end
             -- the most specific binding wins: this device, then controllers, then any device
@@ -529,8 +538,12 @@ local function applyBindings(plugin)
                     local binding = bindings[i]
                     if (binding.scope or false) == scope and bindingMatches(binding, info) then
                         if timed[i] then
-                            if not down or repeat_count == 0 then
-                                detector:event(id, binding, down, time)
+                            -- Input:inhibitInput saves the ordinary key handler
+                            -- while KOReader is discarding non-power input.
+                            if Device.input._key_ev_handler then
+                                cancelGestures()
+                            elseif not down or repeat_count == 0 then
+                                detector:event(id, binding, down, time, canceled)
                             end
                             return false
                         end
@@ -1058,14 +1071,20 @@ function BluetoothTurner:showSettings(page)
         local picker_state = { updated = false }
         local binding = bindings[row_index]
         local picker_binding = { actions = copyTable(binding[gesture.field]) }
+        local picker_title = gesture.label .. " · Select Action"
         local actions_before_select = nil
+
+        local function saveGesture()
+            binding[gesture.field] = copyTable(picker_binding.actions)
+            saveCurrentBindings()
+            applyBindings(self)
+        end
 
         local item_table = {}
         dispatcher:addSubMenu(picker_state, item_table, picker_binding, "actions")
 
-        -- Only one action fires per button press, so drop categories that don't
-        -- make sense in the File Manager and the multi-action/QuickMenu
-        -- management rows dispatcher appends after the categories.
+        -- Keep action categories relevant to the current context and omit
+        -- Dispatcher's QuickMenu management rows.
         local function isExcludedCategory(text)
             if text == nil then return false end
             if edit_context ~= "filemanager" then return false end
@@ -1109,7 +1128,7 @@ function BluetoothTurner:showSettings(page)
                     picker_state.updated = true
                     if touchmenu_instance then touchmenu_instance:updateItems() end
                 end,
-                hold_callback = function(touchmenu_instance)
+                hold_callback = function()
                     local actions = actions_before_select or picker_binding.actions or {}
                     picker_binding.actions = copyTable(actions)
                     if containsActions(actions, common.actions) then
@@ -1119,12 +1138,6 @@ function BluetoothTurner:showSettings(page)
                             picker_binding.actions[k] = v
                         end
                     end
-                    binding[gesture.field] = copyTable(picker_binding.actions)
-                    saveCurrentBindings()
-                    applyBindings(self)
-                    actions_before_select = nil
-                    picker_state.updated = true
-                    if touchmenu_instance then touchmenu_instance:updateItems() end
                 end,
             }
         end
@@ -1181,7 +1194,7 @@ function BluetoothTurner:showSettings(page)
                 callback = function()
                     if #picker.item_table_stack > 0 then
                         local parent = table.remove(picker.item_table_stack)
-                        picker:switchItemTable(parent.title or "Select Action", parent)
+                        picker:switchItemTable(parent.title or picker_title, parent)
                     end
                 end,
             })
@@ -1190,7 +1203,7 @@ function BluetoothTurner:showSettings(page)
         local function doSearch(query)
             query = query and query:lower() or ""
             if query == "" then
-                picker:switchItemTable("Select Action", item_table)
+                picker:switchItemTable(picker_title, item_table)
                 return
             end
             local results = {}
@@ -1212,7 +1225,7 @@ function BluetoothTurner:showSettings(page)
         end
 
         picker = Menu:new{
-            title = gesture.label .. " · Select Action",
+            title = picker_title,
             item_table = item_table,
             width = screen_w,
             height = screen_h,
@@ -1242,8 +1255,7 @@ function BluetoothTurner:showSettings(page)
             if item.callback then
                 -- Dispatcher's own menus (Hotkeys/Gestures/Profiles) build a set
                 -- of actions and require manually backing out to confirm. This
-                -- plugin fires one action per button press, so a tap replaces
-                -- whatever was previously bound (long-press adds instead, see
+                -- plugin replaces the gesture's actions on tap (hold toggles, see
                 -- onMenuHold below) and closes/saves as soon as a plain
                 -- toggle/selection is made. If the callback opened its own
                 -- dialog instead (e.g. a numeric value picker for "Turn
@@ -1286,11 +1298,9 @@ function BluetoothTurner:showSettings(page)
                 else
                     item.callback(self_menu)
                 end
-                binding[gesture.field] = copyTable(picker_binding.actions)
-                saveCurrentBindings()
-                applyBindings(self)
+                saveGesture()
                 actions_before_select = nil
-                picker_state.updated = true
+                picker_state.updated = false
                 self_menu:updateItems()
             end
             return true
@@ -1335,9 +1345,7 @@ function BluetoothTurner:showSettings(page)
         picker.onClose = function(self_menu)
             UIManager:close(picker)
             if picker_state.updated then
-                binding[gesture.field] = copyTable(picker_binding.actions)
-                saveCurrentBindings()
-                applyBindings(self)
+                saveGesture()
             end
             UIManager:scheduleIn(0, function()
                 self:showSettings(row_index)
@@ -1387,9 +1395,10 @@ function BluetoothTurner:showSettings(page)
                         title_text = opt.label .. " (ms)",
                         value = timing[opt.key],
                         value_min = opt.min, value_max = opt.max, value_step = opt.step,
+                        value_hold_step = 4 * opt.step,
                         default_value = opt.default,
                         callback = function(spin)
-                            getSettings():saveSetting(opt.key, spin.value)
+                            getSettings():saveSetting(opt.key, timingValue(opt, spin.value))
                             getSettings():flush()
                             refresh("timing")
                         end,
