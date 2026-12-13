@@ -18,6 +18,7 @@ rm -f -- "$output_path"
         bluetoothconfigurator.koplugin/_meta.lua \
         bluetoothconfigurator.koplugin/bluetooth_updater.lua \
         bluetoothconfigurator.koplugin/input_android_patched.lua \
+        bluetoothconfigurator.koplugin/gesture_detector.lua \
         bluetoothconfigurator.koplugin/main.lua
 )
 
