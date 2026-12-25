@@ -414,7 +414,15 @@ local function keyEventHandler(key_event)
         cb(tonumber(code), device())
         return 1
     end
-    if code == C.AKEYCODE_VOLUME_UP
+    local out = code
+    if input.route_key and (action == C.AKEY_EVENT_ACTION_DOWN or action == C.AKEY_EVENT_ACTION_UP) then
+        out = input.route_key(tonumber(code), device()) or code
+    end
+    -- A routed key belongs to a binding. Volume and mute only get their usual
+    -- treatment when they are not bound; otherwise the binding would never run.
+    if out ~= code then -- luacheck: ignore 542
+        -- bound: queued below
+    elseif code == C.AKEYCODE_VOLUME_UP
     or code == C.AKEYCODE_VOLUME_DOWN then
         if android.getVolumeKeysIgnored() then
             return 0 -- event not consumed
@@ -429,10 +437,6 @@ local function keyEventHandler(key_event)
     end
     if code == C.AKEYCODE_BACK and android.isBackButtonIgnored() then
         return 1
-    end
-    local out = code
-    if input.route_key and (action == C.AKEY_EVENT_ACTION_DOWN or action == C.AKEY_EVENT_ACTION_UP) then
-        out = input.route_key(tonumber(code), device()) or code
     end
     if action == C.AKEY_EVENT_ACTION_DOWN then
         genEmuEvent(C.EV_KEY, out, 1, nil, android.lib.AKeyEvent_getEventTime(key_event))

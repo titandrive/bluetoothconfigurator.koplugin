@@ -416,11 +416,19 @@ local function isPluginContextActive(plugin)
         or plugin._active_context == BluetoothTurner._runtime_context
 end
 
-local function ensureKeyEvents(plugin)
+-- Give every binding a key event and a handler, however many there are.
+local function ensureKeyEvents(plugin, count)
     plugin.key_events = plugin.key_events or {}
-    for i = 1, 16 do
-        local name = SLOT .. i
-        plugin.key_events[name] = { { name } }
+    for i = 1, count do
+        local slot = i
+        local name = SLOT .. slot
+        plugin.key_events[name] = plugin.key_events[name] or { { name } }
+        BluetoothTurner["on" .. name] = BluetoothTurner["on" .. name] or function(self)
+            local bindings = self._bindings_by_context[self._active_context] or {}
+            local binding = bindings[slot]
+            if binding then executeBinding(binding) end
+            return true
+        end
     end
 end
 
@@ -452,7 +460,7 @@ local function applyBindings(plugin)
     if not isPluginContextActive(plugin) then return end
 
     local bindings = plugin._bindings_by_context[plugin._active_context] or {}
-    ensureKeyEvents(plugin)
+    ensureKeyEvents(plugin, #bindings)
     if plugin._active_context == "filemanager" then
         ensureFileManagerSendEventHook(plugin)
     end
@@ -500,16 +508,6 @@ local function applyBindings(plugin)
         if binding.keycode then
             Device.input.event_map[binding.keycode] = SLOT .. i
         end
-    end
-end
-
-for i = 1, 16 do
-    local slot = i
-    BluetoothTurner["on" .. SLOT .. slot] = function(self)
-        local bindings = self._bindings_by_context[self._active_context] or {}
-        local binding = bindings[slot]
-        if binding then executeBinding(binding) end
-        return true
     end
 end
 
@@ -1380,11 +1378,28 @@ function BluetoothTurner:showSettings()
     local title_h = title_bar:getSize().h
     local btn_h = button_table:getSize().h
     local content
+    local scrollable
     if btn_h > sh - title_h then
-        content = ScrollableContainer:new{
-            dimen = Geom:new{ w = sw - 2 * Size.padding.button, h = sh - title_h },
+        -- The scrollbar takes its width from the list: narrow the button and
+        -- action columns to match, so the delete column stays fully visible.
+        local bar_w = ScrollableContainer:getScrollbarWidth()
+        for _, row in ipairs(buttons) do
+            if #row == 3 then
+                row[1].width = col_key - math.floor(bar_w / 2)
+                row[2].width = col_act - (bar_w - math.floor(bar_w / 2))
+            end
+        end
+        button_table:free()
+        button_table = ButtonTable:new{
+            width = btn_w - bar_w,
+            buttons = buttons,
+            zero_sep = false,
+        }
+        scrollable = ScrollableContainer:new{
+            dimen = Geom:new{ w = btn_w, h = sh - title_h },
             button_table,
         }
+        content = scrollable
     else
         content = button_table
     end
@@ -1428,6 +1443,11 @@ function BluetoothTurner:showSettings()
         return true
     end
 
+    if scrollable then
+        -- ScrollableContainer needs both to repaint when scrolled
+        scrollable.show_parent = dialog
+        dialog.cropping_widget = scrollable
+    end
     UIManager:show(dialog)
 end
 
