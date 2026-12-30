@@ -290,8 +290,9 @@ end
 -- one device (scope "device"), so the same letter from a real keyboard still types. Bindings made
 -- before devices were recorded (no scope) keep working from any device.
 
--- Bound buttons reach KOReader as these codes (one per slot) when routed by device.
-local ROUTED_BASE = 10000
+-- Bound buttons reach KOReader as these codes (one per slot) when routed by device. Well above
+-- Android's key codes and the 10000-10041 KOReader reserves for charging, USB and sleep events.
+local ROUTED_BASE = 20000
 -- android.view.InputDevice.KEYBOARD_TYPE_ALPHABETIC
 local KEYBOARD_TYPE_ALPHABETIC = 2
 
@@ -456,6 +457,16 @@ local function ensureFileManagerSendEventHook(plugin)
     end
 end
 
+-- Is Back the only thing this button does?
+local function isBackOnly(binding)
+    local actions = binding.actions or {}
+    if not actions.back then return false end
+    for action in pairs(actions) do
+        if action ~= "back" and action ~= "settings" then return false end
+    end
+    return true
+end
+
 local function applyBindings(plugin)
     if not isPluginContextActive(plugin) then return end
 
@@ -467,7 +478,8 @@ local function applyBindings(plugin)
 
     local to_clear = {}
     for code, name in pairs(Device.input.event_map) do
-        if type(name) == "string" and name:sub(1, #SLOT) == SLOT then
+        if (type(name) == "string" and name:sub(1, #SLOT) == SLOT)
+                or (type(code) == "number" and code > ROUTED_BASE) then
             to_clear[#to_clear + 1] = code
         end
     end
@@ -482,7 +494,9 @@ local function applyBindings(plugin)
         local by_code = {}
         for i, binding in ipairs(bindings) do
             if binding.keycode then
-                Device.input.event_map[ROUTED_BASE + i] = SLOT .. i
+                -- A Back button is sent as KOReader's own Back key. Dialogs and menus only close on that
+                -- key, and while one is open the reader never passes other keys on to this plugin.
+                Device.input.event_map[ROUTED_BASE + i] = isBackOnly(binding) and "Back" or SLOT .. i
                 by_code[binding.keycode] = by_code[binding.keycode] or {}
                 table.insert(by_code[binding.keycode], i)
             end
